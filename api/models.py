@@ -201,7 +201,7 @@ class PropertyBase(PolymorphicModel):
 
     )
     country = models.CharField(max_length=32, choices=DRZAVE, null=True, blank=True)
-    title = models.CharField(max_length=255)
+    title = models.CharField(max_length=255, blank=True,  null=True)
     last_updated = models.DateTimeField(auto_now=True)
     posted = models.DateTimeField(auto_now_add=True)
     price = models.DecimalField(max_digits=10, decimal_places=2)
@@ -217,6 +217,7 @@ class PropertyBase(PolymorphicModel):
     owner = models.BooleanField(default=True)
     area = models.DecimalField(max_digits=7, decimal_places=2, blank=True, null=True)
     rooms = models.IntegerField(null=True, blank=True)
+
     heating_type = MultiSelectField(choices=GREJANJE, blank=True)
     hot_water = models.CharField(max_length=25, choices=TOPLA_VODA, blank=True)
     sewage_system = models.CharField(max_length=32, choices=KANALIZACIJA, blank=True)
@@ -232,6 +233,42 @@ class PropertyBase(PolymorphicModel):
     property_condition = models.CharField(max_length=25, choices=STANJE_NEKRETNINE, blank=True)
     images = GenericRelation('PropertyImage', related_query_name='properties')
     terrain = models.CharField(max_length=23, choices=TEREN, blank=True)
+    
+    def generate_title(self):
+        parts = []
+
+        # Kategorija
+        if self.category:
+            title = self.category.name
+
+            # Tip oglasa
+            if self.listing_type == "prodaja":
+                title += " na prodaju"
+
+            elif self.listing_type == "iznajmljivanje":
+                title += " za izdavanje"
+
+            parts.append(title)
+
+        # Lokacija
+        if self.located:
+            parts.append(self.get_located_display())
+
+        elif self.city:
+            parts.append(
+                self.city.replace("_", " ").title())
+    
+
+        # Cena
+        if self.price is not None:
+            price = f"{self.price:,.0f}".replace(",", ".")
+            parts.append(f"{price}€")
+
+        # Površina
+        if self.area:
+            parts.append(f"{self.area:g}m²")
+
+        return ", ".join(parts) or "Nekretnina"
 
         
 class PropertyImage(models.Model):
@@ -243,6 +280,29 @@ class PropertyImage(models.Model):
     is_main = models.BooleanField(default=False)
     is_thumbnail = models.BooleanField(default=False)
     uploaded_at = models.DateTimeField(auto_now_add=True)
+    
+class PropertyFavorite(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="favorites"
+    )
+
+    property = models.ForeignKey(
+        PropertyBase,
+        on_delete=models.CASCADE,
+        related_name="favorite_users"
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "property"],
+                name="unique_property_favorite"
+            )
+        ]
 
 class Apartment(PropertyBase):
     CATEGORY_NAME = "stanovi"
@@ -250,6 +310,18 @@ class Apartment(PropertyBase):
     structure = models.CharField(max_length=23, choices=STRUKTURA_CHOICES, blank=True)
     apartment_type = models.CharField(max_length=25, choices=VRSTA_STANA, blank=True)
     floor_level = models.CharField(max_length=25, choices=SPRATNOST, blank=True)
+    orientation = models.CharField(
+        max_length=20,
+        choices=ORIJENTACIJA_CHOICES,
+        blank=True,
+        default="",
+    )
+    furnished = models.CharField(
+    max_length=20,
+    choices=FURNISHED_CHOICES,
+    blank=True,
+    default="",
+)
     
     pass
 
@@ -319,19 +391,75 @@ class ProductionFacility(PropertyBase):
 
 
 class Agency(models.Model):
+    client = models.OneToOneField(
+        Client,
+        on_delete=models.CASCADE,
+        related_name="agency"
+    )
+
     title = models.CharField(max_length=255)
-    city = models.CharField(max_length=32, choices=GRADOVI)
-    country = models.CharField(max_length=32, choices=DRZAVE)
-    postal_code = models.CharField(max_length=10, blank=True, validators=[RegexValidator(r'^\d+$', 'Only numeric characters are allowed.')])
-    
-    summary = models.CharField(max_length=255, blank=True)
-    description = models.CharField(max_length=755, blank=True)
+
+    city = models.CharField(
+        max_length=32,
+        choices=GRADOVI,
+        blank=True,
+        null=True
+    )
+
+    country = models.CharField(
+        max_length=32,
+        choices=DRZAVE,
+        blank=True,
+        null=True
+    )
+
+    postal_code = models.CharField(
+        max_length=10,
+        validators=[
+            RegexValidator(
+                r'^\d+$',
+                'Only numeric characters are allowed.'
+            )
+        ]
+    )
+
+    summary = models.CharField(
+        max_length=255,
+        blank=True,
+        null=True
+    )
+
+    description = models.CharField(
+        max_length=755,
+        blank=True,
+        null=True
+    )
 
     broker_registration_number = models.IntegerField()
+
     business_phone = models.CharField(max_length=20)
-    cell_phone = models.CharField(max_length=20, blank=True)
-    website = models.URLField(max_length=200, blank=True)
-    logo = models.ImageField(upload_to='agencies/logos/', blank=True)
+
+    cell_phone = models.CharField(
+        max_length=20,
+        blank=True,
+        null=True
+    )
+
+    website = models.URLField(
+        max_length=200,
+        blank=True,
+        null=True
+    )
+
+    logo = models.ImageField(
+        upload_to='agencies/logos/',
+        blank=True,
+        null=True
+    )
+
+    approved = models.BooleanField(default=False)
+
+    created_at = models.DateTimeField(auto_now_add=True)
 
 
 class Investor(models.Model):

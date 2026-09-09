@@ -1,11 +1,11 @@
 from django.contrib.auth import authenticate, get_user_model
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
+from .serializers import *
 from rest_framework.response import Response
 from rest_framework import status
 from rest_framework_simplejwt.tokens import RefreshToken
 from drf_spectacular.utils import extend_schema, OpenApiResponse
-from .serializers import *
 from rest_framework.generics import ListAPIView, RetrieveAPIView
 from .models import Category
 from rest_framework.views import APIView
@@ -47,6 +47,7 @@ def register(request):
 def login(request):
     email = request.data.get("email")
     password = request.data.get("password")
+    
 
     if not email or not password:
         return Response(
@@ -69,6 +70,9 @@ def login(request):
         )
 
     refresh = RefreshToken.for_user(user)
+    
+    print(Response)
+    print(Response.__module__)
 
     return Response({
         "refresh": str(refresh),
@@ -113,56 +117,371 @@ class ChoicesView(APIView):
     
 class PropertyListView(ListAPIView):
     serializer_class = PropertySerializer
-    permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        qs = PropertyBase.objects.select_related("category", "client") \
-                         .prefetch_related("images") \
+        qs = (
+            PropertyBase.objects
+            .select_related("category", "client")
+            .prefetch_related("images")
+        )
 
         params = self.request.query_params
 
+        # ============================
+        # COMMON FILTERS
+        # ============================
+
         category = params.get("category")
         city = params.get("city")
+        listing_type = params.get("listing_type")
+
         min_price = params.get("min_price")
         max_price = params.get("max_price")
+
+        min_area = params.get("min_area")
+        max_area = params.get("max_area")
+
+        registered = params.get("registered")
+        owner = params.get("owner")
+        featured = params.get("featured")
+
+        property_condition = params.get("property_condition")
+        located = params.get("located")
+        terrain = params.get("terrain")
+
+        heating_type = params.get("heating_type")
+        hot_water = params.get("hot_water")
+        sewage_system = params.get("sewage_system")
+
+        floor = params.get("floor")
+        bathroom_number = params.get("bathroom_number")
+        rooms = params.get("rooms")
+        total_number_of_rooms = params.get("total_number_of_rooms")
+
+        technical_equipment = params.get("technical_equipment")
+        public_transport = params.get("public_transport")
+        additional_furnishing = params.get("additional_furnishing")
+        additional_equipment = params.get("additional_equipment")
+
         ordering = params.get("ordering")
 
         # ============================
-        # CATEGORY FILTER (parent + children)
+        # CATEGORY
         # ============================
+
         if category:
             cat = Category.objects.filter(slug=category).first()
 
             if cat:
-                qs = qs.filter(
-                    category__in=Category.objects.filter(parent=cat) |
-                    Category.objects.filter(id=cat.id)
+                categories = Category.objects.filter(
+                    parent=cat
+                ) | Category.objects.filter(
+                    id=cat.id
                 )
 
+                qs = qs.filter(category__in=categories)
+
         # ============================
-        # CITY FILTER
+        # CITY
         # ============================
+
         if city:
             qs = qs.filter(city=city)
 
         # ============================
-        # PRICE FILTER (safe Decimal)
+        # LISTING TYPE
         # ============================
+
+        if listing_type:
+            qs = qs.filter(listing_type=listing_type)
+
+        # ============================
+        # PRICE
+        # ============================
+
         try:
             if min_price:
-                qs = qs.filter(price__gte=Decimal(min_price))
+                qs = qs.filter(
+                    price__gte=Decimal(min_price)
+                )
 
             if max_price:
-                qs = qs.filter(price__lte=Decimal(max_price))
+                qs = qs.filter(
+                    price__lte=Decimal(max_price)
+                )
+
         except InvalidOperation:
             pass
 
         # ============================
-        # ORDERING (whitelist)
+        # AREA
         # ============================
+
+        try:
+            if min_area:
+                qs = qs.filter(
+                    area__gte=Decimal(min_area)
+                )
+
+            if max_area:
+                qs = qs.filter(
+                    area__lte=Decimal(max_area)
+                )
+
+        except InvalidOperation:
+            pass
+
+        # ============================
+        # BOOLEAN FILTERS
+        # ============================
+
+        if registered is not None:
+            if registered.lower() == "true":
+                qs = qs.filter(registered=True)
+
+            elif registered.lower() == "false":
+                qs = qs.filter(registered=False)
+
+        if owner is not None:
+            if owner.lower() == "true":
+                qs = qs.filter(owner=True)
+
+            elif owner.lower() == "false":
+                qs = qs.filter(owner=False)
+
+        if featured is not None:
+            if featured.lower() == "true":
+                qs = qs.filter(is_feautured=True)
+
+            elif featured.lower() == "false":
+                qs = qs.filter(is_feautured=False)
+
+        # ============================
+        # COMMON CHOICE FILTERS
+        # ============================
+
+        if property_condition:
+            qs = qs.filter(
+                property_condition=property_condition
+            )
+
+        if located:
+            qs = qs.filter(
+                located=located
+            )
+
+        if terrain:
+            qs = qs.filter(
+                terrain=terrain
+            )
+
+        if hot_water:
+            qs = qs.filter(
+                hot_water=hot_water
+            )
+
+        if sewage_system:
+            qs = qs.filter(
+                sewage_system=sewage_system
+            )
+
+        # ============================
+        # INTEGER FILTERS
+        # ============================
+
+        try:
+            if floor:
+                qs = qs.filter(
+                    floor=int(floor)
+                )
+
+            if bathroom_number:
+                qs = qs.filter(
+                    bathroom_number=int(bathroom_number)
+                )
+
+            if rooms:
+                qs = qs.filter(
+                    rooms=int(rooms)
+                )
+
+            if total_number_of_rooms:
+                qs = qs.filter(
+                    total_number_of_rooms=int(
+                        total_number_of_rooms
+                    )
+                )
+
+        except ValueError:
+            pass
+
+        # ============================
+        # MULTISELECT FILTERS
+        # ============================
+
+        if technical_equipment:
+            qs = qs.filter(
+                technical_equipment__contains=technical_equipment
+            )
+
+        if heating_type:
+            qs = qs.filter(
+                heating_type__contains=heating_type
+            )
+
+        if public_transport:
+            qs = qs.filter(
+                public_transport__contains=public_transport
+            )
+
+        if additional_furnishing:
+            qs = qs.filter(
+                additional_furnishing__contains=additional_furnishing
+            )
+
+        if additional_equipment:
+            qs = qs.filter(
+                additional_equipment__contains=additional_equipment
+            )
+
+        # ============================
+        # APARTMENT FILTERS
+        # ============================
+
+        structure = params.get("structure")
+        apartment_type = params.get("apartment_type")
+        apartment_floor_level = params.get("floor_level")
+        orientation = params.get("orientation")
+        furnished = params.get("furnished")
+
+        if structure:
+            qs = qs.filter(
+                apartment__structure=structure
+            )
+
+        if apartment_type:
+            qs = qs.filter(
+                apartment__apartment_type=apartment_type
+            )
+
+        if apartment_floor_level:
+            qs = qs.filter(
+                apartment__floor_level=apartment_floor_level
+            )
+
+        if orientation:
+            qs = qs.filter(
+                apartment__orientation=orientation
+            )
+
+        if furnished:
+            qs = qs.filter(
+                apartment__furnished=furnished
+            )
+
+        # ============================
+        # HOUSE FILTERS
+        # ============================
+
+        house_type = params.get("house_type")
+        house_category = params.get("house_category")
+
+        min_land_area = params.get("min_land_area")
+        max_land_area = params.get("max_land_area")
+
+        min_yard_area = params.get("min_yard_area")
+        max_yard_area = params.get("max_yard_area")
+
+        if house_type:
+            qs = qs.filter(
+                house__house_type=house_type
+            )
+
+        if house_category:
+            qs = qs.filter(
+                house__house_category=house_category
+            )
+
+        try:
+            if min_land_area:
+                qs = qs.filter(
+                    house__land_area_in_ares__gte=Decimal(
+                        min_land_area
+                    )
+                )
+
+            if max_land_area:
+                qs = qs.filter(
+                    house__land_area_in_ares__lte=Decimal(
+                        max_land_area
+                    )
+                )
+
+            if min_yard_area:
+                qs = qs.filter(
+                    house__yard_area__gte=Decimal(
+                        min_yard_area
+                    )
+                )
+
+            if max_yard_area:
+                qs = qs.filter(
+                    house__yard_area__lte=Decimal(
+                        max_yard_area
+                    )
+                )
+
+        except InvalidOperation:
+            pass
+
+        # ============================
+        # AGRICULTURAL LAND FILTERS
+        # ============================
+
+        water_availability = params.get(
+            "water_availability"
+        )
+
+        electricity_availability = params.get(
+            "electricity_availability"
+        )
+
+        if water_availability:
+            qs = qs.filter(
+                agriculturalland__water_availability__contains=
+                water_availability
+            )
+
+        if electricity_availability:
+            qs = qs.filter(
+                agriculturalland__electricity_availability__contains=
+                electricity_availability
+            )
+
+        # ============================
+        # ROOM FILTERS
+        # ============================
+
+        room_floor_level = params.get(
+            "room_floor_level"
+        )
+
+        if room_floor_level:
+            qs = qs.filter(
+                room__floor_level=room_floor_level
+            )
+
+        # ============================
+        # ORDERING
+        # ============================
+
         ALLOWED_ORDERING = [
-            "price", "-price",
-            "created_at", "-created_at",
+            "price",
+            "-price",
+            "area",
+            "-area",
+            "created_at",
+            "-created_at",
         ]
 
         if ordering in ALLOWED_ORDERING:
@@ -171,26 +490,12 @@ class PropertyListView(ListAPIView):
             qs = qs.order_by("-created_at")
 
         return qs
-    
-    
-@extend_schema(
-    request=PropertyCreateSerializer,
-    responses={
-        201: OpenApiResponse(
-            response=dict,
-            description="Property successfully created"
-        ),
-        400: OpenApiResponse(
-            response=dict,
-            description="Validation error"
-        ),
-    },
-    description="Create a new property (apartment, house, etc.)",
-    tags=["properties"],
-)
+
 class PropertyCreateView(APIView):
 
     def post(self, request):
+        print("USER:", request.user)
+        print("AUTH:", request.user.is_authenticated)
         serializer = PropertyCreateSerializer(
             data=request.data,
             context={"request": request}
@@ -242,7 +547,13 @@ class PropertyImageUploadView(APIView):
         
 class PropertyDetailView(RetrieveAPIView):
     serializer_class = PropertySerializer
-    permission_classes = [IsAuthenticated]
+
 
     queryset = PropertyBase.objects.select_related("category", "client") \
                                    .prefetch_related("images")
+                                   
+                                   
+class ClientDetailView(RetrieveAPIView):
+    queryset = Client.objects.all()
+    serializer_class = ClientSerializer
+    permission_classes = [IsAuthenticated]

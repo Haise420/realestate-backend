@@ -1,8 +1,14 @@
 from django.db import transaction
 from django.contrib.auth import get_user_model
-from rest_framework import serializers
+from rest_framework.response import Response
+from rest_framework import serializers, status
+from twisted.test import obj
 from .models import *
-
+from django.shortcuts import get_object_or_404
+from rest_framework.views import APIView
+from rest_framework.permissions import IsAuthenticated
+from .utils.get_property_badge import get_property_badge
+from .utils.choice_labels import get_choice_labels
 
 User = get_user_model()
 
@@ -16,22 +22,79 @@ class RegisterSerializer(serializers.Serializer):
     first_name = serializers.CharField(max_length=50)
     last_name = serializers.CharField(max_length=50)
     cell_phone = serializers.CharField(max_length=20)
-    post_office_box = serializers.CharField(max_length=55, required=False, allow_blank=True)
+    post_office_box = serializers.CharField(
+        max_length=55,
+        required=False,
+        allow_blank=True
+    )
     address = serializers.CharField(max_length=255)
-    city = serializers.ChoiceField(choices=Client._meta.get_field("city").choices)
+    city = serializers.ChoiceField(
+        choices=Client._meta.get_field("city").choices
+    )
     postal_code = serializers.CharField(max_length=10)
-    client_type = serializers.ChoiceField(choices=Client._meta.get_field("client_type").choices)
+    client_type = serializers.ChoiceField(
+        choices=Client._meta.get_field("client_type").choices
+    )
+
+    # Agency fields
+    agency_title = serializers.CharField(
+        max_length=255,
+        required=False
+    )
+    broker_registration_number = serializers.IntegerField(
+        required=False
+    )
+    business_phone = serializers.CharField(
+        max_length=20,
+        required=False
+    )
+    agency_postal_code = serializers.CharField(
+        max_length=10,
+        required=False
+    )
 
     def validate_email(self, value):
         if User.objects.filter(email=value).exists():
             raise serializers.ValidationError("Email već postoji.")
         return value
 
+    def validate(self, attrs):
+        if attrs["client_type"] == "agencija":
+            required_agency_fields = [
+                "agency_title",
+                "broker_registration_number",
+                "business_phone",
+                "agency_postal_code",
+            ]
+
+            errors = {}
+
+            for field in required_agency_fields:
+                if not attrs.get(field):
+                    errors[field] = "Ovo polje je obavezno."
+
+            if errors:
+                raise serializers.ValidationError(errors)
+
+        return attrs
+
     @transaction.atomic
     def create(self, validated_data):
         # Extract user data
         email = validated_data.pop("email")
         password = validated_data.pop("password")
+
+        # Extract agency data
+        agency_title = validated_data.pop("agency_title", None)
+        broker_registration_number = validated_data.pop(
+            "broker_registration_number",
+            None
+        )
+        business_phone = validated_data.pop("business_phone", None)
+        agency_postal_code = validated_data.pop(
+            "agency_postal_code",
+            None
+        )
 
         # Create user
         user = User.objects.create_user(
@@ -40,10 +103,20 @@ class RegisterSerializer(serializers.Serializer):
         )
 
         # Create client profile
-        Client.objects.create(
+        client = Client.objects.create(
             user=user,
             **validated_data
         )
+
+        # Create agency profile if needed
+        if client.client_type == "agencija":
+            Agency.objects.create(
+                client=client,
+                title=agency_title,
+                broker_registration_number=broker_registration_number,
+                business_phone=business_phone,
+                postal_code=agency_postal_code,
+            )
 
         return user
     
@@ -136,31 +209,125 @@ class PropertyImageSerializer(serializers.ModelSerializer):
         model = PropertyImage
         fields = ["image", "is_main", "is_thumbnail"]
 
+
 class PropertySerializer(serializers.Serializer):
+
+    CHOICE_FIELDS = [
+        "technical_equipment",
+        "heating_type",
+        "public_transport",
+        "additional_furnishing",
+        "additional_equipment",
+        "property_condition",
+        "located",
+        "terrain",
+        "apartment_type",
+        "structure",
+        "floor_level",
+        "hot_water",
+        "sewage_system",
+    ]
 
     def add_images(self, obj, data):
         data["images"] = PropertyImageSerializer(
-            obj.images.all(), many=True
+            obj.images.all(),
+            many=True
         ).data
+
+        return data
+
+    def add_client(self, obj, data):
+        if obj.client:
+            data["client"] = {
+                "id": obj.client.id,
+                "first_name": obj.client.first_name,
+                "last_name": obj.client.last_name,
+                "client_type": obj.client.get_client_type_display(),
+            }
+        else:
+            data["client"] = None
+
+        return data
+
+    def add_category(self, obj, data):
+        if obj.category:
+            data["category_name"] = obj.category.name
+        else:
+            data["category_name"] = None
+
+        return data
+
+    def add_badge(self, obj, data):
+        data["badge_label"] = get_property_badge(obj)
+
+        return data
+
+    def add_favorite(self, obj, data):
+        request = self.context.get("request")
+
+        if request and request.user.is_authenticated:
+            data["is_favorite"] = obj.favorite_users.filter(
+                user=request.user
+            ).exists()
+        else:
+            data["is_favorite"] = False
+
+        return data
+
+    def add_calculated_fields(self, obj, data):
+        if obj.area and obj.area > 0:
+            data["price_per_square"] = round(
+                float(obj.price) / float(obj.area)
+            )
+        else:
+            data["price_per_square"] = None
+
+        data["images_count"] = obj.images.count()
+
+        return data
+
+    def add_choice_labels(self, obj, data):
+        for field_name in self.CHOICE_FIELDS:
+
+            if not hasattr(obj, field_name):
+                continue
+
+            try:
+                data[field_name] = get_choice_labels(
+                    obj,
+                    field_name
+                )
+            except Exception:
+                continue
+
         return data
 
     def to_representation(self, obj):
-        real_obj = obj  
+        real_obj = obj
         model_name = real_obj.__class__.__name__
 
         serializers_map = {
             "Apartment": (ApartmentSerializer, "apartment"),
             "House": (HouseSerializer, "house"),
-            "AgriculturalLand": (AgriculturalLandSerializer, "agricultural_land"),
+            "AgriculturalLand": (
+                AgriculturalLandSerializer,
+                "agricultural_land"
+            ),
             "Room": (RoomSerializer, "room"),
             "OtherSpace": (OtherSpaceSerializer, "other_space"),
-            "ConstructionLand": (ConstructionLandSerializer, "construction_land"),
+            "ConstructionLand": (
+                ConstructionLandSerializer,
+                "construction_land"
+            ),
             "Cottage": (CottageSerializer, "cottage"),
             "DailyRental": (DailyRentalSerializer, "daily_rental"),
             "BusinessSpace": (BusinessSpaceSerializer, "business_space"),
             "Hospitality": (HospitalitySerializer, "hospitality"),
             "SportFacility": (SportFacilitySerializer, "sport_facility"),
-            "ProductionFacility": (ProductionFacilitySerializer, "production_facility"),
+            "ProductionFacility": (
+                ProductionFacilitySerializer,
+                "production_facility"
+            ),
         }
 
         serializer_class, type_name = serializers_map.get(
@@ -169,11 +336,82 @@ class PropertySerializer(serializers.Serializer):
         )
 
         if serializer_class:
-            data = serializer_class(real_obj).data
+            data = serializer_class(
+                real_obj,
+                context=self.context
+            ).data
+
             data["type"] = type_name
-            return self.add_images(real_obj, data)
+
+            data = self.add_choice_labels(
+                real_obj,
+                data
+            )
+
+            data = self.add_badge(
+                real_obj,
+                data
+            )
+
+            data = self.add_client(
+                real_obj,
+                data
+            )
+
+            data = self.add_images(
+                real_obj,
+                data
+            )
+
+            data = self.add_category(
+                real_obj,
+                data
+            )
+
+            data = self.add_calculated_fields(
+                real_obj,
+                data
+            )
+
+            data = self.add_favorite(
+                real_obj,
+                data
+            )
+
+            return data
 
         return super().to_representation(obj)
+    
+class PropertyFavoriteToggleView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        property = get_object_or_404(
+            PropertyBase,
+            pk=pk
+        )
+
+        favorite, created = PropertyFavorite.objects.get_or_create(
+            user=request.user,
+            property=property
+        )
+
+        if not created:
+            favorite.delete()
+
+            return Response(
+                {
+                    "is_favorite": False
+                },
+                status=status.HTTP_200_OK
+            )
+
+        return Response(
+            {
+                "is_favorite": True
+            },
+            status=status.HTTP_201_CREATED
+        )
         
 class ApartmentSerializer(serializers.ModelSerializer):
     class Meta:
@@ -260,6 +498,8 @@ TYPE_TO_MODEL = {
 }
 
 
+from rest_framework import serializers
+
 class PropertyCreateSerializer(serializers.Serializer):
 
     # ============================
@@ -272,51 +512,134 @@ class PropertyCreateSerializer(serializers.Serializer):
         slug_field="slug"
     )
 
-    title = serializers.CharField()
-    price = serializers.DecimalField(max_digits=10, decimal_places=2)
-    area = serializers.DecimalField(max_digits=7, decimal_places=2, required=False, allow_null=True)
+    price = serializers.DecimalField(
+        max_digits=10,
+        decimal_places=2
+    )
 
-    # 🔥 UMESTO IntegerField → CharField
-    bathroom_number = serializers.CharField(required=False, allow_blank=True)
-    total_number_of_rooms = serializers.CharField(required=False, allow_blank=True)
+    area = serializers.DecimalField(
+        max_digits=7,
+        decimal_places=2,
+        required=False,
+        allow_null=True
+    )
 
     # ============================
     # OPTIONAL
     # ============================
 
-    city = serializers.CharField(required=False, allow_blank=True)
-    country = serializers.CharField(required=False, allow_blank=True)
-    address = serializers.CharField(required=False, allow_blank=True)
+    bathroom_number = serializers.CharField(
+        required=False,
+        allow_blank=True
+    )
 
-    listing_type = serializers.CharField(required=False, allow_blank=True)
-    property_condition = serializers.CharField(required=False, allow_blank=True)
-    located = serializers.CharField(required=False, allow_blank=True)
-    terrain = serializers.CharField(required=False, allow_blank=True)
+    total_number_of_rooms = serializers.CharField(
+        required=False,
+        allow_blank=True
+    )
 
-    apartment_type = serializers.CharField(required=False, allow_blank=True)
-    structure = serializers.CharField(required=False, allow_blank=True)
-    floor_level = serializers.CharField(required=False, allow_blank=True)
+    city = serializers.CharField(
+        required=False,
+        allow_blank=True
+    )
 
-    hot_water = serializers.CharField(required=False, allow_blank=True)
-    sewage_system = serializers.CharField(required=False, allow_blank=True)
+    country = serializers.CharField(
+        required=False,
+        allow_blank=True
+    )
 
-    description = serializers.CharField(required=False, allow_blank=True)
+    address = serializers.CharField(
+        required=False,
+        allow_blank=True
+    )
 
-    registered = serializers.BooleanField(required=False)
+    listing_type = serializers.CharField(
+        required=False,
+        allow_blank=True
+    )
+
+    property_condition = serializers.CharField(
+        required=False,
+        allow_blank=True
+    )
+
+    located = serializers.CharField(
+        required=False,
+        allow_blank=True
+    )
+
+    terrain = serializers.CharField(
+        required=False,
+        allow_blank=True
+    )
+
+    apartment_type = serializers.CharField(
+        required=False,
+        allow_blank=True
+    )
+
+    structure = serializers.CharField(
+        required=False,
+        allow_blank=True
+    )
+
+    floor_level = serializers.CharField(
+        required=False,
+        allow_blank=True
+    )
+
+    hot_water = serializers.CharField(
+        required=False,
+        allow_blank=True
+    )
+
+    sewage_system = serializers.CharField(
+        required=False,
+        allow_blank=True
+    )
+
+    description = serializers.CharField(
+        required=False,
+        allow_blank=True
+    )
+
+    registered = serializers.BooleanField(
+        required=False
+    )
 
     # ============================
     # MULTI
     # ============================
 
-    technical_equipment = serializers.ListField(child=serializers.CharField(), required=False)
-    heating_type = serializers.ListField(child=serializers.CharField(), required=False)
-    public_transport = serializers.ListField(child=serializers.CharField(), required=False)
-    additional_furnishing = serializers.ListField(child=serializers.CharField(), required=False)
-    additional_equipment = serializers.ListField(child=serializers.CharField(), required=False)
+    technical_equipment = serializers.ListField(
+        child=serializers.CharField(),
+        required=False
+    )
+
+    heating_type = serializers.ListField(
+        child=serializers.CharField(),
+        required=False
+    )
+
+    public_transport = serializers.ListField(
+        child=serializers.CharField(),
+        required=False
+    )
+
+    additional_furnishing = serializers.ListField(
+        child=serializers.CharField(),
+        required=False
+    )
+
+    additional_equipment = serializers.ListField(
+        child=serializers.CharField(),
+        required=False
+    )
 
     # ============================
     # VALIDATION
     # ============================
+
     def validate(self, data):
         property_type = data["type"]
         category = data["category"]
@@ -324,18 +647,20 @@ class PropertyCreateSerializer(serializers.Serializer):
         model_class = TYPE_TO_MODEL.get(property_type)
 
         if not model_class:
-            raise serializers.ValidationError("Nepoznat type.")
+            raise serializers.ValidationError(
+                "Nepoznat type."
+            )
 
         expected_slug = model_class.CATEGORY_NAME
 
-        # 🔥 CASE 1: ima parent (normalno)
+        # CASE 1: ima parent
         if category.parent:
             if category.parent.slug != expected_slug:
                 raise serializers.ValidationError(
                     f"Kategorija ne pripada tipu '{property_type}'."
                 )
 
-        # 🔥 CASE 2: nema parent (root kategorija)
+        # CASE 2: nema parent
         else:
             if category.slug != expected_slug:
                 raise serializers.ValidationError(
@@ -347,14 +672,23 @@ class PropertyCreateSerializer(serializers.Serializer):
     # ============================
     # CREATE
     # ============================
+
     def create(self, validated_data):
+        print("🔥 CREATE SERIALIZER POZVAN 🔥")
+
         request = self.context.get("request")
 
         property_type = validated_data.pop("type")
         model_class = TYPE_TO_MODEL[property_type]
 
-        # 🔥 KONVERZIJA BROJEVA
-        for field in ["bathroom_number", "total_number_of_rooms", "area"]:
+        # ============================
+        # KONVERZIJA INTEGER POLJA
+        # ============================
+
+        for field in [
+            "bathroom_number",
+            "total_number_of_rooms",
+        ]:
             value = validated_data.get(field)
 
             if value in ["", None]:
@@ -362,21 +696,55 @@ class PropertyCreateSerializer(serializers.Serializer):
             else:
                 try:
                     validated_data[field] = int(value)
-                except:
+                except (ValueError, TypeError):
                     validated_data[field] = None
 
-        # 🔥 filtriraj po modelu
+        # ============================
+        # FILTRIRANJE PO MODELU
+        # ============================
+
         allowed_fields = {
-            field.name for field in model_class._meta.fields
+            field.name
+            for field in model_class._meta.fields
         }
 
         filtered_data = {
-            k: v for k, v in validated_data.items()
-            if k in allowed_fields and v not in ["", None]
+            k: v
+            for k, v in validated_data.items()
+            if k in allowed_fields
+            and v not in ["", None]
         }
 
-        # 🔥 client
-        if request and hasattr(request.user, "client"):
-            filtered_data["client"] = request.user.client
+        # ============================
+        # CLIENT
+        # ============================
 
-        return model_class.objects.create(**filtered_data)
+        if (
+            not request
+            or not hasattr(request.user, "client_profile")
+        ):
+            raise serializers.ValidationError(
+                "Korisnik nema klijentski profil."
+            )
+
+        filtered_data["client"] = request.user.client_profile
+
+        # ============================
+        # CREATE PROPERTY
+        # ============================
+
+        instance = model_class.objects.create(
+            **filtered_data
+        )
+
+        # ============================
+        # GENERATE TITLE
+        # ============================
+
+        instance.title = instance.generate_title()
+
+        instance.save(
+            update_fields=["title"]
+        )
+
+        return instance

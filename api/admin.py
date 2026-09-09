@@ -93,3 +93,5 @@ admin.site.register(BusinessSpace, BusinessSpaceAdmin)
 admin.site.register(Hospitality, HospitalityAdmin)
 admin.site.register(SportFacility, SportFacilityAdmin)
 admin.site.register(ProductionFacility, ProductionFacilityAdmin)
+
+admin.site.register(Agency)

@@ -10,6 +10,7 @@ KLIJENT = [
 
 
 GRADOVI = [
+    ('apatin', 'Apatin'),
     ('aleksinac', 'Aleksinac'),
     ('alibunar', 'Alibunar'),
     ('arandjelovac', 'Aranđelovac'),
@@ -70,6 +71,7 @@ GRADOVI = [
     ('divcibare', 'Divčibare'),
     ('dici', 'Dići'),
     ('dobanovci', 'Dobanovci'),
+    ('dojkinci', 'Dojkinci'),
     ('dobrica', 'Dobrica'),
     ('doljevac', 'Doljevac'),
     ('dolovo', 'Dolovo'),
@@ -253,6 +255,7 @@ GRADOVI = [
     ('sikole', 'Sikole'),
     ('silovo', 'Silovo'),
     ('sivac', 'Sivac'),
+    ('sirig', 'Sirig'),
     ('skela', 'Skela'),
     ('skobalj', 'Skobalj'),
     ('slatina', 'Slatina'),
@@ -430,8 +433,6 @@ KATEGORIJA = [
     ('stan_na_dan', 'Stan na dan'),
     ('poslovni_prostori', 'Poslovni prostori'),
     ('ugostiteljski_objekti', 'Ugostiteljski objekti'),
-    ('stan_na_dan', 'Stan na dan'),
-    ('poslovni_prostori', 'Poslovni prostori'),
     ('sportski_objekti', 'Sportski objekti'),
     ('proizvodni_objekti', 'Proizvodni objekti'),
 ]
@@ -551,6 +552,12 @@ VRSTA_STANA = [
     
 ]
 
+FURNISHED_CHOICES = [
+    ("namesteno", "Namešteno"),
+    ("polunamesteno", "Polunamešteno"),
+    ("nenamesteno", "Nenamešteno"),
+]
+
 STANJE_NEKRETNINE = [
     ('izvorno_stanje', 'Izvorno Stanje'),
     ('standardna_gradnja', 'Standardna Gradnja'),
@@ -563,16 +570,31 @@ STANJE_NEKRETNINE = [
 
 STRUKTURA_CHOICES = [
     ('garsonjera', 'Garsonjera'),
-    ('jednosoban stan', 'Jednosoban Stan'),
-    ('dvosoban stan', 'Dvosoban stan'),
-    ('trosoban stan', 'Trosoban stan'),
-    ('cetvrosoban stan', 'Cetvorosoban stan'),
+    ('jednosoban stan', 'Jednosoban'),
+    ('jednoiposoban stan', 'Jednoiposoban'),
+    ('dvosoban stan', 'Dvosoban'),
+    ('dvoiposoban stan', 'Dvoiposoban'),
+    ('trosoban stan', 'Trosoban'),
+    ('troiposoban stan', 'Troiposoban'),
+    ('cetvrosoban stan', 'Cetvorosoban'),
     ('petosoban+ stan', 'Petosoban+ stan'),
 ]
 
+ORIJENTACIJA_CHOICES = [
+    ("sever", "Sever"),
+    ("jug", "Jug"),
+    ("istok", "Istok"),
+    ("zapad", "Zapad"),
+    ("severoistok", "Severoistok"),
+    ("severozapad", "Severozapad"),
+    ("jugoistok", "Jugoistok"),
+    ("jugozapad", "Jugozapad"),
+]
+
 RENT_CHOICES = [
-    ('iznajmljivanje', 'Iznajmljivanje'),
-    ('prodaja', 'Prodaja')
+    ("prodaja", "Prodaja"),
+    ("iznajmljivanje", "Iznajmljivanje"),
+    ("stan_na_dan", "Stan na dan"),
 ]
 
 POZICIJA = [
