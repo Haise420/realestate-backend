@@ -1,3 +1,4 @@
+from attr import attrs
 from django.db import transaction
 from django.contrib.auth import get_user_model
 from rest_framework.response import Response
@@ -119,18 +120,80 @@ class RegisterSerializer(serializers.Serializer):
             )
 
         return user
-    
+
+class AgencyContactSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Agency
+        fields = [
+            "id",
+            "title",
+            "city",
+            "logo",
+            "approved",
+            "created_at",
+        ]  
+ 
 class ClientSerializer(serializers.ModelSerializer):
+    agency = AgencyContactSerializer(read_only=True)
+
     class Meta:
         model = Client
         fields = [
+            "id",
             "first_name",
             "last_name",
             "city",
             "address",
             "client_type",
+            "agency",
+        ]
+        
+class AgencyMeSerializer(serializers.ModelSerializer):
+    approved = serializers.BooleanField(read_only=True)
+    created_at = serializers.DateTimeField(read_only=True)
+
+    class Meta:
+        model = Agency
+        fields = [
+            "id",
+            "title",
+            "city",
+            "country",
+            "postal_code",
+            "summary",
+            "description",
+            "broker_registration_number",
+            "business_phone",
+            "cell_phone",
+            "website",
+            "logo",
+            "approved",
+            "created_at",
         ]
     
+class AgencyListSerializer(serializers.ModelSerializer):
+
+    properties_count = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = Agency
+        fields = [
+            "id",
+            "title",
+            "city",
+            "country",
+            "summary",
+            "broker_registration_number",
+            "business_phone",
+            "cell_phone",
+            "website",
+            "logo",
+            "created_at",
+            "properties_count",
+            "slug",
+        ]
+    
+  
 class MeSerializer(serializers.ModelSerializer):
     first_name = serializers.CharField(required=False)
     last_name = serializers.CharField(required=False)
@@ -140,9 +203,13 @@ class MeSerializer(serializers.ModelSerializer):
     postal_code = serializers.CharField(required=False)
     client_type = serializers.CharField(required=False)
 
+    created_at = serializers.DateTimeField(read_only=True)
+    agency = AgencyMeSerializer(required=False)
+
     class Meta:
         model = User
         fields = [
+            "id",
             "email",
             "first_name",
             "last_name",
@@ -151,10 +218,13 @@ class MeSerializer(serializers.ModelSerializer):
             "city",
             "postal_code",
             "client_type",
+            "created_at",
+            "agency",
         ]
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+
         client = getattr(instance, "client_profile", None)
 
         if client:
@@ -166,14 +236,25 @@ class MeSerializer(serializers.ModelSerializer):
                 "city": client.city,
                 "postal_code": client.postal_code,
                 "client_type": client.client_type,
+                "created_at": client.created_at,
             })
+
+            agency = getattr(client, "agency", None)
+
+            if agency:
+                data["agency"] = AgencyMeSerializer(agency).data
 
         return data
 
     def update(self, instance, validated_data):
         client = getattr(instance, "client_profile", None)
 
-        instance.email = validated_data.get("email", instance.email)
+        agency_data = validated_data.pop("agency", None)
+
+        instance.email = validated_data.get(
+            "email",
+            instance.email
+        )
         instance.save()
 
         if client:
@@ -191,6 +272,15 @@ class MeSerializer(serializers.ModelSerializer):
 
             client.save()
 
+            if agency_data is not None:
+                agency = getattr(client, "agency", None)
+
+                if agency:
+                    for field, value in agency_data.items():
+                        setattr(agency, field, value)
+
+                    agency.save()
+
         return instance
         
 class CategorySerializer(serializers.ModelSerializer):
@@ -205,9 +295,33 @@ class CategorySerializer(serializers.ModelSerializer):
         return CategorySerializer(children, many=True).data
     
 class PropertyImageSerializer(serializers.ModelSerializer):
+
     class Meta:
         model = PropertyImage
-        fields = ["image", "is_main", "is_thumbnail"]
+        fields = [
+            "id",
+            "image",
+            "thumbnail",
+            "medium",
+            "large",
+            "is_main",
+            "is_thumbnail",
+        ]
+
+        read_only_fields = [
+            "thumbnail",
+            "medium",
+            "large",
+        ]
+
+    def create(self, validated_data):
+        instance = super().create(validated_data)
+
+        from .services.image_processing import generate_image_variants
+
+        generate_image_variants(instance)
+
+        return instance
 
 
 class PropertySerializer(serializers.Serializer):
@@ -227,33 +341,87 @@ class PropertySerializer(serializers.Serializer):
         "hot_water",
         "sewage_system",
     ]
+    
 
     def add_images(self, obj, data):
-        data["images"] = PropertyImageSerializer(
-            obj.images.all(),
+        queryset = obj.images.all()
+
+        print("PROPERTY IMAGE IDS:", list(
+            queryset.values_list("id", flat=True)
+        ))
+
+        serialized = PropertyImageSerializer(
+            queryset,
             many=True
         ).data
 
+        print("SERIALIZED IMAGES:", serialized)
+
+        data["images"] = serialized
         return data
 
+    
     def add_client(self, obj, data):
-        if obj.client:
-            data["client"] = {
-                "id": obj.client.id,
-                "first_name": obj.client.first_name,
-                "last_name": obj.client.last_name,
-                "client_type": obj.client.get_client_type_display(),
-            }
-        else:
+        if not obj.client:
             data["client"] = None
+            return data
+
+        client = obj.client
+        agency = None
+
+        # Vlasnik agencije
+        try:
+            agency = client.agency
+        except Agency.DoesNotExist:
+            # Zaposleni u agenciji
+            membership = (
+                client.agency_memberships
+                .select_related("agency")
+                .first()
+            )
+
+            if membership:
+                agency = membership.agency
+
+        data["client"] = {
+            "id": client.id,
+            "first_name": client.first_name,
+            "last_name": client.last_name,
+            "client_type": client.get_client_type_display(),
+            "cell_phone": client.cell_phone,
+
+            "agency": {
+                "id": agency.id,
+                "title": agency.title,
+                "city": agency.city,
+                "logo": (
+                    agency.logo.url
+                    if agency.logo
+                    else None
+                ),
+                "approved": agency.approved,
+                "created_at": agency.created_at,
+            } if agency else None,
+        }
+
+        return data
+
+    
+    def add_owner(self, obj, data):
+        if obj.client and obj.client.user:
+            data["owner"] = obj.client.user.id
+        else:
+            data["owner"] = None
 
         return data
 
     def add_category(self, obj, data):
         if obj.category:
             data["category_name"] = obj.category.name
+            data["category_slug"] = obj.category.slug
         else:
             data["category_name"] = None
+            data["category_slug"] = None
 
         return data
 
@@ -352,6 +520,11 @@ class PropertySerializer(serializers.Serializer):
                 real_obj,
                 data
             )
+            
+            data = self.add_owner(
+                real_obj,
+                data
+            )
 
             data = self.add_client(
                 real_obj,
@@ -378,40 +551,12 @@ class PropertySerializer(serializers.Serializer):
                 data
             )
 
+            
+            data["status"] = obj.status
+
             return data
 
         return super().to_representation(obj)
-    
-class PropertyFavoriteToggleView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    def post(self, request, pk):
-        property = get_object_or_404(
-            PropertyBase,
-            pk=pk
-        )
-
-        favorite, created = PropertyFavorite.objects.get_or_create(
-            user=request.user,
-            property=property
-        )
-
-        if not created:
-            favorite.delete()
-
-            return Response(
-                {
-                    "is_favorite": False
-                },
-                status=status.HTTP_200_OK
-            )
-
-        return Response(
-            {
-                "is_favorite": True
-            },
-            status=status.HTTP_201_CREATED
-        )
         
 class ApartmentSerializer(serializers.ModelSerializer):
     class Meta:
@@ -528,14 +673,14 @@ class PropertyCreateSerializer(serializers.Serializer):
     # OPTIONAL
     # ============================
 
-    bathroom_number = serializers.CharField(
+    total_number_of_rooms = serializers.IntegerField(
         required=False,
-        allow_blank=True
+        allow_null=True
     )
 
-    total_number_of_rooms = serializers.CharField(
+    bathroom_number = serializers.IntegerField(
         required=False,
-        allow_blank=True
+        allow_null=True
     )
 
     city = serializers.CharField(
@@ -585,7 +730,7 @@ class PropertyCreateSerializer(serializers.Serializer):
 
     floor_level = serializers.CharField(
         required=False,
-        allow_blank=True
+        allow_null=True
     )
 
     hot_water = serializers.CharField(
@@ -748,3 +893,328 @@ class PropertyCreateSerializer(serializers.Serializer):
         )
 
         return instance
+        
+    def update(self, instance, validated_data):
+        property_type = validated_data.pop("type", None)
+
+        # Sprečavamo promenu tipa postojeće nekretnine.
+        if property_type and property_type != instance.type:
+            raise serializers.ValidationError({
+                "type": "Tip postojeće nekretnine ne može se menjati."
+            })
+
+        for field in [
+            "bathroom_number",
+            "total_number_of_rooms",
+        ]:
+            if field in validated_data:
+                value = validated_data[field]
+
+                if value in ["", None]:
+                    validated_data[field] = None
+                else:
+                    try:
+                        validated_data[field] = int(value)
+                    except (ValueError, TypeError):
+                        validated_data[field] = None
+
+        model_class = instance.__class__
+
+        allowed_fields = {
+            field.name
+            for field in model_class._meta.fields
+        }
+
+        for field, value in validated_data.items():
+            if field in allowed_fields:
+                setattr(instance, field, value)
+
+        instance.save()
+
+        return instance
+
+
+class QuickLinkSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = QuickLink
+        fields = [
+            "id",
+            "title",
+            "slug",
+            "icon",
+            "listing_types",
+            "order",
+        ]
+
+
+class PropertyUpdateSerializer(serializers.Serializer):
+    # Osnovna polja
+    category = serializers.SlugRelatedField(
+        slug_field="slug",
+        queryset=Category.objects.all(),
+        required=False,
+        allow_null=True
+    )
+
+    title = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True
+    )
+
+    price = serializers.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        required=False
+    )
+
+    description = serializers.CharField(
+        required=False,
+        allow_blank=True
+    )
+
+    listing_type = serializers.CharField(required=False)
+
+    country = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True
+    )
+
+    city = serializers.CharField(required=False, allow_blank=True)
+    address = serializers.CharField(required=False, allow_blank=True)
+    location = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True
+    )
+
+    registered = serializers.BooleanField(required=False)
+    owner = serializers.BooleanField(required=False)
+
+    area = serializers.DecimalField(
+        max_digits=7,
+        decimal_places=2,
+        required=False,
+        allow_null=True
+    )
+
+    rooms = serializers.IntegerField(
+        required=False,
+        allow_null=True
+    )
+
+    total_number_of_rooms = serializers.IntegerField(
+        required=False,
+        allow_null=True
+    )
+
+    bathroom_number = serializers.IntegerField(
+        required=False,
+        allow_null=True
+    )
+
+    floor = serializers.IntegerField(
+        required=False,
+        allow_null=True
+    )
+
+    # Polja sa višestrukim izborom
+    technical_equipment = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        allow_null=True
+    )
+
+    heating_type = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        allow_null=True
+    )
+
+    public_transport = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        allow_null=True
+    )
+
+    additional_furnishing = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        allow_null=True
+    )
+
+    additional_equipment = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        allow_null=True
+    )
+
+    property_condition = serializers.CharField(
+        required=False,
+        allow_blank=True
+    )
+
+    located = serializers.CharField(
+        required=False,
+        allow_blank=True
+    )
+
+    terrain = serializers.CharField(
+        required=False,
+        allow_blank=True
+    )
+
+    hot_water = serializers.CharField(
+        required=False,
+        allow_blank=True
+    )
+
+    sewage_system = serializers.CharField(
+        required=False,
+        allow_blank=True
+    )
+
+    # Apartment polja
+    structure = serializers.CharField(
+        required=False,
+        allow_blank=True
+    )
+
+    apartment_type = serializers.CharField(
+        required=False,
+        allow_blank=True
+    )
+
+    floor_level = serializers.CharField(
+        required=False,
+        allow_blank=True
+    )
+
+    # House polja
+    house_type = serializers.CharField(
+        required=False,
+        allow_blank=True
+    )
+
+    land_area_in_ares = serializers.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        required=False,
+        allow_null=True
+    )
+
+    house_category = serializers.CharField(
+        required=False,
+        allow_blank=True
+    )
+
+    yard_area = serializers.DecimalField(
+        max_digits=7,
+        decimal_places=2,
+        required=False,
+        allow_null=True
+    )
+
+    # AgriculturalLand polja
+    water_availability = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        allow_null=True
+    )
+
+    electricity_availability = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        allow_null=True
+    )
+
+    def validate(self, attrs):
+        instance = self.instance
+
+        if instance is None:
+            raise serializers.ValidationError(
+                "Nekretnina nije pronađena."
+            )
+
+        new_category = attrs.get("category")
+
+        if new_category:
+            current_category = instance.category
+
+            # Dozvoljavamo promenu podkategorije,
+            # ali ne i promenu osnovnog tipa nekretnine.
+            current_parent = current_category.parent if current_category else None
+            new_parent = new_category.parent
+
+            current_type = (
+                current_parent.slug
+                if current_parent
+                else current_category.slug if current_category else None
+            )
+
+            new_type = (
+                new_parent.slug
+                if new_parent
+                else new_category.slug
+            )
+
+            if current_type != new_type:
+                raise serializers.ValidationError({
+                    "category": (
+                        "Ne možete promeniti tip nekretnine "
+                        "prilikom izmene oglasa."
+                    )
+                })
+
+        return attrs
+
+    def update(self, instance, validated_data):
+        for field, value in validated_data.items():
+
+            # Sprečavamo upis polja koja ne postoje na konkretnom modelu.
+            if hasattr(instance, field):
+                setattr(instance, field, value)
+
+        instance.save()
+
+        return instance
+    
+    
+
+class MessageSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Message
+        fields = [
+            "id",
+            "conversation",
+            "sender",
+            "content",
+            "timestamp",
+            "is_read",
+        ]
+        read_only_fields = fields
+
+
+class ConversationSerializer(serializers.ModelSerializer):
+    participants = serializers.PrimaryKeyRelatedField(
+        many=True,
+        read_only=True
+    )
+    last_message = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Conversation
+        fields = [
+            "id",
+            "participants",
+            "created_at",
+            "last_message",
+        ]
+
+    def get_last_message(self, obj):
+        message = obj.messages.order_by("-timestamp").first()
+        if not message:
+            return None
+
+        return MessageSerializer(message).data

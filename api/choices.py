@@ -8,6 +8,12 @@ KLIJENT = [
     ('drugo_pravno_lice', 'Drugo pravno lice'),
 ]
 
+NOVOGRADNJA_STATUS = [
+    ('useljivi', 'Useljivi'),
+    ('najava', 'Najava'),
+    ('u_izgradnji', 'U Izgradnji')
+]
+
 
 GRADOVI = [
     ('apatin', 'Apatin'),
@@ -595,6 +601,7 @@ RENT_CHOICES = [
     ("prodaja", "Prodaja"),
     ("iznajmljivanje", "Iznajmljivanje"),
     ("stan_na_dan", "Stan na dan"),
+    ("novogradnja", "Novogradnja"),
 ]
 
 POZICIJA = [

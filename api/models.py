@@ -86,6 +86,8 @@ class Client(models.Model):
         blank=True,
         null=True
     )
+    
+
 
     post_office_box = models.CharField(
         max_length=55,
@@ -188,17 +190,41 @@ class Category(models.Model):
     def __str__(self):
         return self.name
     
+class QuickLink(models.Model):
+    title = models.CharField(max_length=100)
+    slug = models.SlugField(unique=True)
+    icon = models.CharField(max_length=50, blank=True)
+    listing_types = models.JSONField(default=list)
+    is_active = models.BooleanField(default=True)
+    order = models.PositiveIntegerField(default=0)
 
+    def __str__(self):
+        return self.title
+    
+
+class PropertyStatus(models.TextChoices):
+    PENDING = "pending", "Na čekanju"
+    ACTIVE = "active", "Aktivan"
+    INACTIVE = "inactive", "Neaktivan"
+    REJECTED = "rejected", "Odbijen"
 
 class PropertyBase(PolymorphicModel):
     client = models.ForeignKey(Client, on_delete=models.CASCADE, null=True, blank=True)
     technical_equipment = MultiSelectField(choices=TEHNICKA_OPREMLJENOST, blank=True, null=True)
+    
+    status = models.CharField(max_length=10, choices=PropertyStatus.choices, default=PropertyStatus.PENDING, db_index=True,)
     category = models.ForeignKey(
         Category,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
 
+    )
+    construction_status = models.CharField(
+        max_length=30,
+        choices=NOVOGRADNJA_STATUS,
+        blank=True,
+        null=True
     )
     country = models.CharField(max_length=32, choices=DRZAVE, null=True, blank=True)
     title = models.CharField(max_length=255, blank=True,  null=True)
@@ -217,7 +243,18 @@ class PropertyBase(PolymorphicModel):
     owner = models.BooleanField(default=True)
     area = models.DecimalField(max_digits=7, decimal_places=2, blank=True, null=True)
     rooms = models.IntegerField(null=True, blank=True)
-
+    agency = models.ForeignKey(
+        "Agency",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="properties"
+    )
+    quick_links = models.ManyToManyField(
+        QuickLink,
+        blank=True,
+        related_name="properties"
+    )
     heating_type = MultiSelectField(choices=GREJANJE, blank=True)
     hot_water = models.CharField(max_length=25, choices=TOPLA_VODA, blank=True)
     sewage_system = models.CharField(max_length=32, choices=KANALIZACIJA, blank=True)
@@ -257,29 +294,47 @@ class PropertyBase(PolymorphicModel):
         elif self.city:
             parts.append(
                 self.city.replace("_", " ").title())
-    
-
-        # Cena
-        if self.price is not None:
-            price = f"{self.price:,.0f}".replace(",", ".")
-            parts.append(f"{price}€")
-
-        # Površina
-        if self.area:
-            parts.append(f"{self.area:g}m²")
 
         return ", ".join(parts) or "Nekretnina"
 
         
 class PropertyImage(models.Model):
-    content_type = models.ForeignKey(ContentType, on_delete=models.CASCADE)
+    content_type = models.ForeignKey(
+        ContentType,
+        on_delete=models.CASCADE
+    )
     object_id = models.PositiveIntegerField()
     property = GenericForeignKey('content_type', 'object_id')
 
-    image = models.ImageField(upload_to='properties/%Y/%m/%d/')
+    # Originalna fotografija
+    image = models.ImageField(
+        upload_to='properties/%Y/%m/%d/'
+    )
+
+    # Optimizovane fotografije
+    thumbnail = models.ImageField(
+        upload_to='properties/optimized/thumbnails/',
+        blank=True,
+        null=True
+    )
+    medium = models.ImageField(
+        upload_to='properties/optimized/medium/',
+        blank=True,
+        null=True
+    )
+    large = models.ImageField(
+        upload_to='properties/optimized/large/',
+        blank=True,
+        null=True
+    )
+
     is_main = models.BooleanField(default=False)
     is_thumbnail = models.BooleanField(default=False)
+
     uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"Property image #{self.pk}"
     
 class PropertyFavorite(models.Model):
     user = models.ForeignKey(
@@ -396,6 +451,7 @@ class Agency(models.Model):
         on_delete=models.CASCADE,
         related_name="agency"
     )
+    
 
     title = models.CharField(max_length=255)
 
@@ -445,6 +501,12 @@ class Agency(models.Model):
         null=True
     )
 
+    slug = models.SlugField(
+        max_length=255,
+        unique=True,
+        blank=True
+    )
+    
     website = models.URLField(
         max_length=200,
         blank=True,
@@ -460,7 +522,43 @@ class Agency(models.Model):
     approved = models.BooleanField(default=False)
 
     created_at = models.DateTimeField(auto_now_add=True)
+    
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            base_slug = slugify(self.title)
+            slug = base_slug
+            counter = 1
 
+            while Agency.objects.filter(slug=slug).exclude(pk=self.pk).exists():
+                slug = f"{base_slug}-{counter}"
+                counter += 1
+
+            self.slug = slug
+
+        super().save(*args, **kwargs)
+
+class AgencyMembership(models.Model):
+    agency = models.ForeignKey(
+        Agency,
+        on_delete=models.CASCADE,
+        related_name="members"
+    )
+
+    client = models.ForeignKey(
+        Client,
+        on_delete=models.CASCADE,
+        related_name="agency_memberships"
+    )
+
+    joined_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["agency", "client"],
+                name="unique_agency_member"
+            )
+        ]
 
 class Investor(models.Model):
     title = models.CharField(max_length=255)
