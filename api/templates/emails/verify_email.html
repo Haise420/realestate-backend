@@ -1,0 +1,29 @@
+
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+    <meta charset="UTF-8">
+    <title>Potvrda email adrese</title>
+</head>
+<body>
+    <h2>Zdravo {{ user.email }},</h2>
+
+    <p>
+        Hvala što ste se registrovali na NadjiGajbu.
+        Potrebno je još samo da potvrdite svoju email adresu.
+    </p>
+
+    <p>
+        <a href="{{ verification_url }}">
+            Potvrdi email adresu
+        </a>
+    </p>
+
+    <p>
+        Ako se niste registrovali na NadjiGajbu,
+        možete ignorisati ovu poruku.
+    </p>
+
+    <p>NadjiGajbu tim</p>
+</body>
+</html>

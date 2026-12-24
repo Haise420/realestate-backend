@@ -10,14 +10,34 @@ from rest_framework.views import APIView
 from rest_framework.permissions import IsAuthenticated
 from .utils.get_property_badge import get_property_badge
 from .utils.choice_labels import get_choice_labels
+from django.contrib.auth.password_validation import validate_password
+
+from django.utils.http import urlsafe_base64_decode
+
+from django.views.decorators.csrf import csrf_exempt
+from rest_framework.throttling import AnonRateThrottle
+
+from .services.email_service import send_verification_email
+from .utils.email_tokens import (
+    email_verification_token,
+    build_verification_url,
+)
+
 
 User = get_user_model()
+
+    
+class GoogleAuthSerializer(serializers.Serializer):
+    id_token = serializers.CharField(required=True)
 
 
 class RegisterSerializer(serializers.Serializer):
     # User fields
     email = serializers.EmailField()
-    password = serializers.CharField(write_only=True, min_length=8)
+    password = serializers.CharField(
+        write_only=True,
+        validators=[validate_password]
+    )
 
     # Client fields
     first_name = serializers.CharField(max_length=50)
@@ -79,37 +99,32 @@ class RegisterSerializer(serializers.Serializer):
 
         return attrs
 
+    
     @transaction.atomic
     def create(self, validated_data):
-        # Extract user data
         email = validated_data.pop("email")
         password = validated_data.pop("password")
 
-        # Extract agency data
         agency_title = validated_data.pop("agency_title", None)
         broker_registration_number = validated_data.pop(
-            "broker_registration_number",
-            None
+            "broker_registration_number", None
         )
         business_phone = validated_data.pop("business_phone", None)
         agency_postal_code = validated_data.pop(
-            "agency_postal_code",
-            None
+            "agency_postal_code", None
         )
 
-        # Create user
         user = User.objects.create_user(
             email=email,
             password=password,
+            email_verified=False,
         )
 
-        # Create client profile
         client = Client.objects.create(
             user=user,
             **validated_data
         )
 
-        # Create agency profile if needed
         if client.client_type == "agencija":
             Agency.objects.create(
                 client=client,
@@ -120,6 +135,44 @@ class RegisterSerializer(serializers.Serializer):
             )
 
         return user
+
+
+class ResetPasswordSerializer(serializers.Serializer):
+    uid = serializers.CharField()
+    token = serializers.CharField()
+    new_password = serializers.CharField(
+        write_only=True,
+        validators=[validate_password]
+    )
+
+class ChangePasswordSerializer(serializers.Serializer):
+    current_password = serializers.CharField(
+        write_only=True,
+        required=True,
+    )
+
+    new_password = serializers.CharField(
+        write_only=True,
+        required=True,
+        validators=[validate_password],
+    )
+
+    def validate_current_password(self, value):
+        user = self.context["request"].user
+
+        if not user.check_password(value):
+            raise serializers.ValidationError(
+                "Trenutna lozinka nije ispravna."
+            )
+
+        return value
+
+    def validate(self, attrs):
+        user = self.context["request"].user
+
+        validate_password(attrs["new_password"], user=user)
+
+        return attrs
 
 class AgencyContactSerializer(serializers.ModelSerializer):
     class Meta:
@@ -1218,3 +1271,4 @@ class ConversationSerializer(serializers.ModelSerializer):
             return None
 
         return MessageSerializer(message).data
+    

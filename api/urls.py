@@ -3,7 +3,7 @@ from django.urls import path
 from rest_framework_simplejwt.views import TokenRefreshView
 
 from .views.quicklinks_views import QuickLinkListView
-from .views.auth_views import register, login, me
+from .views.auth_views import register, login, me, verify_email, resend_verification, VerifiedTokenRefreshView, forgot_password, reset_password, change_password, google_auth
 from .views.category_views import CategoryListView
 from .views.client_views import ClientDetailView
 from .views.choices_views import ChoicesView
@@ -31,9 +31,14 @@ urlpatterns = [
     # AUTH
     path("auth/register/", register),
     path("auth/login/", login),
-    path("auth/refresh/", TokenRefreshView.as_view()),
+    path("auth/refresh/", VerifiedTokenRefreshView.as_view()),
     path("auth/me/", me),
-
+    path("auth/verify-email/", verify_email),
+    path("auth/resend-verification/", resend_verification),
+    path("auth/forgot-password/", forgot_password, name="forgot-password"),
+    path("auth/reset-password/", reset_password, name="reset-password"),
+    path("auth/change-password/", change_password, name="change-password"),
+    path("auth/google/", google_auth, name="google-auth"),
     # CATEGORIES
     path("categories/", CategoryListView.as_view(), name="categories"),
 
