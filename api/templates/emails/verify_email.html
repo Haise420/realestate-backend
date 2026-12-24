@@ -1,29 +1,59 @@
-
 <!DOCTYPE html>
 <html lang="sr">
 <head>
     <meta charset="UTF-8">
-    <title>Potvrda email adrese</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Potvrda email adrese - NadjiGajbu</title>
 </head>
-<body>
-    <h2>Zdravo {{ user.email }},</h2>
+<body style="margin: 0; padding: 40px 15px; background-color: #f5f6f8; font-family: Arial, sans-serif; color: #222;">
 
-    <p>
-        Hvala što ste se registrovali na NadjiGajbu.
-        Potrebno je još samo da potvrdite svoju email adresu.
-    </p>
+    <div style="max-width: 520px; margin: 0 auto; padding: 35px; background-color: #ffffff; border-radius: 12px;">
 
-    <p>
-        <a href="{{ verification_url }}">
-            Potvrdi email adresu
-        </a>
-    </p>
+        <h2 style="margin-top: 0; color: #222;">
+            Dobro došli na NadjiGajbu!
+        </h2>
 
-    <p>
-        Ako se niste registrovali na NadjiGajbu,
-        možete ignorisati ovu poruku.
-    </p>
+        <p style="font-size: 15px; line-height: 1.6;">
+            Zdravo {{ user.email }},
+        </p>
 
-    <p>NadjiGajbu tim</p>
+        <p style="font-size: 15px; line-height: 1.6;">
+            Hvala što ste se registrovali na NadjiGajbu.
+            Potrebno je još samo da potvrdite svoju email adresu
+            kako biste aktivirali svoj nalog.
+        </p>
+
+        <p style="margin-top: 30px; font-size: 14px; text-align: center;">
+            Vaš verifikacioni kod:
+        </p>
+
+        <div style="margin: 15px 0 30px; padding: 20px; background-color: #f5f6f8; border-radius: 8px; text-align: center;">
+            <span style="font-size: 32px; font-weight: bold; letter-spacing: 8px; color: #222;">
+                {{ verification_code }}
+            </span>
+        </div>
+
+        <p style="font-size: 13px; color: #666; text-align: center;">
+            Unesite ovaj kod na stranici za potvrdu email adrese.
+        </p>
+
+        <div style="margin: 30px 0; text-align: center;">
+            <a href="{{ verification_url }}"
+               style="display: inline-block; padding: 15px 30px; background-color: #2563eb; color: #ffffff; text-decoration: none; border-radius: 7px; font-weight: bold;">
+                Aktiviraj nalog
+            </a>
+        </div>
+
+        <p style="font-size: 13px; line-height: 1.6; color: #666;">
+            Ako se niste registrovali na NadjiGajbu,
+            možete ignorisati ovu poruku.
+        </p>
+
+        <p style="margin-top: 25px; font-size: 14px;">
+            NadjiGajbu tim
+        </p>
+
+    </div>
+
 </body>
 </html>

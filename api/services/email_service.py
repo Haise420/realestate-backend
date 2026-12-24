@@ -25,7 +25,7 @@ def send_email(
     return message.send(fail_silently=False)
 
 
-def send_verification_email(user, verification_url):
+def send_verification_email(user, verification_url, verification_code):
     return send_email(
         subject="Potvrdite svoju email adresu | NadjiGajbu",
         recipient=user.email,
@@ -33,6 +33,7 @@ def send_verification_email(user, verification_url):
         context={
             "user": user,
             "verification_url": verification_url,
+            "verification_code": verification_code,
         },
     )
 

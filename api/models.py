@@ -131,6 +131,21 @@ class Client(models.Model):
         return f"{self.first_name} {self.last_name}"
     
     
+class EmailVerificationCode(models.Model):
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="email_verification_code",
+    )
+
+    code_hash = models.CharField(max_length=64)
+    expires_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"Email verification: {self.user.email}"
+    
     
     
 class Conversation(models.Model):

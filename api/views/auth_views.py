@@ -73,9 +73,12 @@ def register(request):
 
     verification_url = build_verification_url(user)
 
+    verification_code = create_verification_code(user)
+
     send_verification_email(
         user,
-        verification_url
+        verification_url,
+        verification_code,
     )
 
     return Response(
