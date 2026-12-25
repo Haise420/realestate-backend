@@ -1,5 +1,9 @@
+import hmac
+import re
 
 from django.contrib.auth import authenticate, get_user_model
+from django.db import transaction
+from django.utils import timezone
 from django.utils.http import urlsafe_base64_decode
 
 from rest_framework.decorators import (
@@ -20,8 +24,15 @@ from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.exceptions import TokenError, InvalidToken
 
 from drf_spectacular.utils import extend_schema
-from api.utils.email_verification import create_verification_code
+
+from api.models import EmailVerificationCode
+from api.utils.email_verification import (
+    create_verification_code,
+    hash_verification_code,
+)
+
 from ..serializers import *
+
 from ..services.email_service import (
     send_verification_email,
     send_password_reset_email,
@@ -32,13 +43,11 @@ from ..utils.email_tokens import (
     password_reset_token,
     build_verification_url,
     build_password_reset_url,
-    
 )
 
 from google.oauth2 import id_token
 from google.auth.transport import requests as google_requests
 from google.auth.exceptions import GoogleAuthError
-
 
 User = get_user_model()
 
@@ -181,9 +190,112 @@ def me(request):
 # VERIFY EMAIL
 # ==========================================
 
-@api_view(["GET"])
+@api_view(["GET", "POST"])
 @permission_classes([])
 def verify_email(request):
+
+    # ==========================================
+    # POST: OTP VERIFICATION
+    # ==========================================
+
+    if request.method == "POST":
+
+        email = str(request.data.get("email") or "").strip().lower()
+        code = str(request.data.get("code") or "").strip()
+
+        if not email or not re.fullmatch(r"\d{6}", code):
+            return Response(
+                {"detail": "Unesite ispravnu email adresu i šestocifreni kod."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        with transaction.atomic():
+
+            user = User.objects.select_for_update().filter(
+                email=email
+            ).first()
+
+            if not user:
+                return Response(
+                    {"detail": "Neispravan email ili verifikacioni kod."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            if user.email_verified:
+                return Response(
+                    {"detail": "Email adresa je već verifikovana."},
+                    status=status.HTTP_200_OK
+                )
+
+            if not user.is_active:
+                return Response(
+                    {"detail": "Nalog je deaktiviran."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
+            verification = EmailVerificationCode.objects.select_for_update().filter(
+                user=user
+            ).first()
+
+            if not verification:
+                return Response(
+                    {"detail": "Verifikacioni kod ne postoji. Zatražite novi kod."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # Maximum 5 attempts
+            if verification.attempts >= 5:
+                return Response(
+                    {"detail": "Previše neuspešnih pokušaja. Zatražite novi kod."},
+                    status=status.HTTP_429_TOO_MANY_REQUESTS
+                )
+
+            # Expiration check
+            if timezone.now() >= verification.expires_at:
+                verification.delete()
+
+                return Response(
+                    {"detail": "Verifikacioni kod je istekao. Zatražite novi kod."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # Compare hashed codes
+            submitted_hash = hash_verification_code(code)
+
+            if not hmac.compare_digest(
+                verification.code_hash,
+                submitted_hash
+            ):
+                verification.attempts += 1
+                verification.save(update_fields=["attempts"])
+
+                remaining = 5 - verification.attempts
+
+                return Response(
+                    {
+                        "detail": (
+                            "Neispravan verifikacioni kod. "
+                            f"Preostalo pokušaja: {remaining}."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # Successful verification
+            user.email_verified = True
+            user.save(update_fields=["email_verified"])
+
+            verification.delete()
+
+            return Response(
+                {"detail": "Email adresa je uspešno verifikovana."},
+                status=status.HTTP_200_OK
+            )
+
+    # ==========================================
+    # GET: EXISTING VERIFICATION LINK
+    # ==========================================
+
     uid = request.query_params.get("uid")
     token = request.query_params.get("token")
 
@@ -201,6 +313,7 @@ def verify_email(request):
         ValueError,
         TypeError,
         OverflowError,
+        UnicodeDecodeError,
         User.DoesNotExist,
     ):
         return Response(
@@ -234,6 +347,8 @@ def verify_email(request):
     user.email_verified = True
     user.save(update_fields=["email_verified"])
 
+    EmailVerificationCode.objects.filter(user=user).delete()
+
     return Response(
         {"detail": "Email adresa je uspešno verifikovana."},
         status=status.HTTP_200_OK
@@ -254,11 +369,14 @@ def resend_verification(request):
         user = User.objects.filter(email=email).first()
 
         if user and user.is_active and not user.email_verified:
+
+            verification_code = create_verification_code(user)
             verification_url = build_verification_url(user)
 
             send_verification_email(
                 user,
-                verification_url
+                verification_url,
+                verification_code,
             )
 
     return Response(
@@ -270,7 +388,6 @@ def resend_verification(request):
         },
         status=status.HTTP_200_OK
     )
-
 
 # ==========================================
 # VERIFIED JWT REFRESH
