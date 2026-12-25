@@ -20,7 +20,7 @@ from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.exceptions import TokenError, InvalidToken
 
 from drf_spectacular.utils import extend_schema
-
+from api.utils.email_verification import create_verification_code
 from ..serializers import *
 from ..services.email_service import (
     send_verification_email,
@@ -32,6 +32,7 @@ from ..utils.email_tokens import (
     password_reset_token,
     build_verification_url,
     build_password_reset_url,
+    
 )
 
 from google.oauth2 import id_token
