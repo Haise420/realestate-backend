@@ -44,6 +44,7 @@ def build_verification_url(user):
     )
 
 
+
 def build_password_reset_url(user):
     uid = urlsafe_base64_encode(force_bytes(user.pk))
     token = password_reset_token.make_token(user)
@@ -54,6 +55,6 @@ def build_password_reset_url(user):
     })
 
     return (
-        f"{settings.AUTH_PUBLIC_BASE_URL}"
-        f"/api/auth/reset-password/?{query}"
+        f"{settings.FRONTEND_URL}"
+        f"/reset-password/?{query}"
     )
